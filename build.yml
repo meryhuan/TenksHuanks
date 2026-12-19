@@ -1,0 +1,201 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Build
+        run: |
+          mkdir www
+          cp index.html www/
+          npm init -y
+          npm i @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npx cap init "Tanks" com.juan.tanks --web-dir www
+          npx cap add android
+          D=android/app/src/main/java/com/juan/tanks
+          cat > $D/NearbyPlugin.java <<'EOF'
+          package com.juan.tanks;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import com.google.android.gms.nearby.Nearby;
+          import com.google.android.gms.nearby.connection.*;
+          import java.nio.charset.StandardCharsets;
+          import java.util.*;
+          import org.json.JSONObject;
+
+          @CapacitorPlugin(name = "Nearby")
+          public class NearbyPlugin extends Plugin {
+            static final String SVC = "com.juan.tanks.lobby";
+            ConnectionsClient cc;
+            boolean host = false;
+            String pw = "";
+            final Set<String> conn = new HashSet<>();
+
+            ConnectionsClient c() {
+              if (cc == null) cc = Nearby.getConnectionsClient(getContext());
+              return cc;
+            }
+
+            void ev(String name, String id) {
+              JSObject o = new JSObject();
+              o.put("id", id);
+              notifyListeners(name, o);
+            }
+
+            final PayloadCallback pc = new PayloadCallback() {
+              @Override public void onPayloadReceived(String id, Payload p) {
+                if (p.getType() == Payload.Type.BYTES && p.asBytes() != null) {
+                  JSObject o = new JSObject();
+                  o.put("id", id);
+                  o.put("data", new String(p.asBytes(), StandardCharsets.UTF_8));
+                  notifyListeners("message", o);
+                }
+              }
+              @Override public void onPayloadTransferUpdate(String id, PayloadTransferUpdate u) {}
+            };
+
+            final ConnectionLifecycleCallback lc = new ConnectionLifecycleCallback() {
+              @Override public void onConnectionInitiated(String id, ConnectionInfo info) {
+                if (host) {
+                  String got = "";
+                  try { got = new JSONObject(info.getEndpointName()).optString("p", ""); } catch (Exception e) {}
+                  if (!pw.isEmpty() && !pw.equals(got)) { c().rejectConnection(id); return; }
+                  if (conn.size() >= 3) { c().rejectConnection(id); return; }
+                }
+                c().acceptConnection(id, pc);
+              }
+              @Override public void onConnectionResult(String id, ConnectionResolution r) {
+                if (r.getStatus().isSuccess()) { conn.add(id); ev("connected", id); }
+                else ev("failed", id);
+              }
+              @Override public void onDisconnected(String id) {
+                conn.remove(id);
+                ev("disconnected", id);
+              }
+            };
+
+            @PluginMethod public void startHost(PluginCall call) {
+              host = true;
+              pw = call.getString("password", "");
+              if (pw == null) pw = "";
+              String name = call.getString("name", "Lobby");
+              String en = "{\"n\":" + JSONObject.quote(name) + ",\"w\":" + (pw.isEmpty() ? 0 : 1) + "}";
+              c().startAdvertising(en, SVC, lc, new AdvertisingOptions.Builder().setStrategy(Strategy.P2P_STAR).build())
+                .addOnSuccessListener(x -> call.resolve())
+                .addOnFailureListener(e -> call.reject(String.valueOf(e.getMessage())));
+            }
+
+            @PluginMethod public void stopAdvertising(PluginCall call) {
+              c().stopAdvertising();
+              call.resolve();
+            }
+
+            @PluginMethod public void startDiscovery(PluginCall call) {
+              host = false;
+              c().startDiscovery(SVC, new EndpointDiscoveryCallback() {
+                @Override public void onEndpointFound(String id, DiscoveredEndpointInfo i) {
+                  JSObject o = new JSObject();
+                  o.put("id", id);
+                  o.put("info", i.getEndpointName());
+                  notifyListeners("found", o);
+                }
+                @Override public void onEndpointLost(String id) { ev("lost", id); }
+              }, new DiscoveryOptions.Builder().setStrategy(Strategy.P2P_STAR).build())
+                .addOnSuccessListener(x -> call.resolve())
+                .addOnFailureListener(e -> call.reject(String.valueOf(e.getMessage())));
+            }
+
+            @PluginMethod public void stopDiscovery(PluginCall call) {
+              c().stopDiscovery();
+              call.resolve();
+            }
+
+            @PluginMethod public void join(PluginCall call) {
+              host = false;
+              String p = call.getString("password", "");
+              String en = "{\"p\":" + JSONObject.quote(p == null ? "" : p) + "}";
+              c().requestConnection(en, call.getString("id"), lc)
+                .addOnSuccessListener(x -> call.resolve())
+                .addOnFailureListener(e -> call.reject(String.valueOf(e.getMessage())));
+            }
+
+            @PluginMethod public void send(PluginCall call) {
+              byte[] b = call.getString("data", "").getBytes(StandardCharsets.UTF_8);
+              String id = call.getString("id");
+              Payload p = Payload.fromBytes(b);
+              if (id != null) c().sendPayload(id, p);
+              else if (!conn.isEmpty()) c().sendPayload(new ArrayList<>(conn), p);
+              call.resolve();
+            }
+
+            @PluginMethod public void stopAll(PluginCall call) {
+              c().stopAdvertising();
+              c().stopDiscovery();
+              c().stopAllEndpoints();
+              conn.clear();
+              call.resolve();
+            }
+          }
+          EOF
+          cat > $D/MainActivity.java <<'EOF'
+          package com.juan.tanks;
+          import android.Manifest;
+          import android.os.Build;
+          import android.os.Bundle;
+          import androidx.core.app.ActivityCompat;
+          import com.getcapacitor.BridgeActivity;
+          import java.util.ArrayList;
+
+          public class MainActivity extends BridgeActivity {
+            @Override public void onCreate(Bundle b) {
+              registerPlugin(NearbyPlugin.class);
+              super.onCreate(b);
+              ArrayList<String> p = new ArrayList<>();
+              p.add(Manifest.permission.ACCESS_FINE_LOCATION);
+              if (Build.VERSION.SDK_INT >= 31) {
+                p.add("android.permission.BLUETOOTH_SCAN");
+                p.add("android.permission.BLUETOOTH_ADVERTISE");
+                p.add("android.permission.BLUETOOTH_CONNECT");
+              }
+              if (Build.VERSION.SDK_INT >= 33) p.add("android.permission.NEARBY_WIFI_DEVICES");
+              ActivityCompat.requestPermissions(this, p.toArray(new String[0]), 1);
+            }
+          }
+          EOF
+          cat > perms.txt <<'EOF'
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+              <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+              <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+              <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+              <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+              <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+              <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+              <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" />
+          EOF
+          sed -i '/<application/e cat perms.txt' android/app/src/main/AndroidManifest.xml
+          sed -i 's/<activity/<activity android:screenOrientation="sensorLandscape"/' android/app/src/main/AndroidManifest.xml
+          sed -i '0,/^dependencies {/s//dependencies {\n    implementation "com.google.android.gms:play-services-nearby:19.3.0"/' android/app/build.gradle
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tanks-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
