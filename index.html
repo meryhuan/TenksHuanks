@@ -134,9 +134,9 @@ function toMenu(){playing=false;clearInterval(ci);if(N)N.stopAll().catch(()=>{})
 document.querySelectorAll('.bk').forEach(b=>b.onclick=toMenu);
 $('back').onclick=()=>{const b=$('back');if(b.dataset.s){clearTimeout(bt);delete b.dataset.s;b.textContent='✕ Меню';toMenu()}else{b.dataset.s=1;b.textContent='Точно выйти?';bt=setTimeout(()=>{delete b.dataset.s;b.textContent='✕ Меню'},2500)}};
 // ---- lobby (Nearby Connections, нативный модуль)
-const N=window.Capacitor&&Capacitor.registerPlugin?Capacitor.registerPlugin('Nearby'):null;
+const C=window.Capacitor;let N=null;try{N=C&&((C.Plugins&&C.Plugins.Nearby)||(C.registerPlugin&&C.registerPlugin('Nearby')))||null}catch(e){}
 let eps=[],lob={},role='';
-const bad=()=>{$('hs').textContent=$('js').textContent='Лобби работают только в установленном приложении. Пока можно играть с ботами.'};
+const bad=()=>{$('hs').textContent=$('js').textContent='Лобби работают только в установленном приложении. Пока можно играть с ботами. ['+(C?(C.Plugins?'модуль не найден':'нет Plugins'):'нет Capacitor')+']'};
 const lst=()=>{$('hcnt').textContent='Игроков подключено: '+(eps.length+1)+' из 4'};
 function draw(){const ids=Object.keys(lob);$('ll').innerHTML=ids.length?'':'<p class="s">Лобби пока не найдено. Попросите друга создать лобби и нажмите «Обновить».</p>';
 ids.forEach(id=>{const l=lob[id],el=document.createElement('div');el.className='card';el.innerHTML='<b></b>'+(l.w?'<input type="text" placeholder="Пароль" maxlength="12">':'')+'<button>Войти</button>';
