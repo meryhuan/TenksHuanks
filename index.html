@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Танки в лабиринте</title>
+<meta name="claude:search" content="Мобильная игра «Танки в лабиринте» в духе Tank Trouble: 2–4 игрока по Wi-Fi, снаряды рикошетят от стен, лабиринт каждый раунд новый. Есть 9 видов оружия: тройной выстрел, самонаведение, мины, лазер, щит. Можно играть с ботами.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<style>
+:root{--bg:#f4f1ea;--fg:#222;--card:#fff;--ac:#2a6df4;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#15171c;--fg:#eee;--card:#23262e}}
+:root[data-theme=dark]{--bg:#15171c;--fg:#eee;--card:#23262e}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif}
+body{overflow:auto}
+.p{max-width:520px;margin:0 auto;padding:16px}
+h1{font-size:26px;margin:12px 0}
+button{font:inherit;padding:12px 16px;margin:6px 0;border:0;border-radius:10px;background:var(--ac);color:#fff;width:100%}
+button.g{background:#888}
+.card{background:var(--card);border-radius:12px;padding:12px;margin:10px 0}
+.p input:not([type=checkbox]){width:100%;box-sizing:border-box;padding:12px;margin:6px 0;border-radius:10px;border:1px solid #8886;background:var(--bg);color:var(--fg);font:inherit}
+textarea{width:100%;box-sizing:border-box;height:64px;font:12px monospace;background:var(--bg);color:var(--fg);border:1px solid #8886;border-radius:8px}
+.s{font-size:14px;opacity:.75}
+canvas{display:block;width:100vw;height:100vh;touch-action:none;position:fixed;left:0;top:0;background:var(--bg)}
+#back{position:fixed;top:calc(env(safe-area-inset-top,0px) + 6px);left:6px;width:auto;padding:8px 12px;background:#000a;z-index:5;font-size:14px;margin:0}
+[hidden]{display:none!important}
+</style></head><body>
+<div id="menu" class="p"><h1>Танки в лабиринте</h1>
+<button id="bH">Создать лобби</button>
+<button id="bJ">Найти лобби</button>
+<button id="bB" class="g">Играть с ботами</button>
+<p class="s">Телефоны находят друг друга рядом сами, по Bluetooth или Wi-Fi, интернет не нужен. Держите телефон горизонтально: слева двигайте пальцем, справа — любое касание это выстрел.</p></div>
+<div id="host" class="p" hidden><button class="g bk">← Назад в меню</button><h1>Новое лобби</h1>
+<div id="hf"><input id="hn" placeholder="Название лобби" maxlength="20"><input id="hpw" placeholder="Пароль (необязательно)" maxlength="12"><button id="hc">Создать лобби</button></div>
+<div id="hl" hidden><div class="card"><b id="hname"></b><p id="hcnt" class="s"></p></div><label class="s"><input type="checkbox" id="bots" checked> Добавить ботов до 4 игроков</label><button id="go">Старт</button></div>
+<p class="s" id="hs"></p></div>
+<div id="join" class="p" hidden><button class="g bk">← Назад в меню</button><h1>Лобби рядом</h1><button id="rf">Обновить</button><div id="ll"></div><p class="s" id="js"></p></div>
+<canvas id="cv" hidden></canvas><button id="back" hidden>✕ Меню</button>
+<script>
+const W=14,H=9,S=44,T=4,COL=['#e74c3c','#3498db','#2ecc71','#f1c40f'];
+// name, ammo, cooldown, icon
+const WP=[['Пушка',0,.45,'•'],['Тройной',6,.6,'⋔'],['Дробовик',5,.8,'✸'],['Самонаведение',3,.8,'◎'],['Мины',3,.4,'✹'],['Осколочная бомба',3,.8,'💣'],['Лазер',3,.7,'⚡'],['Пулемёт',40,.08,'≡'],['Щит',1,.3,'🛡']];
+let seed=1,R=[],curS=-1,tanks=[],bl=[],mines=[],pk=[],lz=[],rd=0,seedv=0,endT=0,pkT=3,isHost=false,me=0,peers=[],dc=null,g=null,on=false;
+const $=i=>document.getElementById(i),cv=$('cv'),ctx=cv.getContext('2d');
+const enc=o=>btoa(unescape(encodeURIComponent(JSON.stringify(o)))),dec=s=>JSON.parse(decodeURIComponent(escape(atob(s.trim()))));
+function rnd(){seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}
+function maze(s){curS=s;seed=s;const wr=[],wd=[],v=[];for(let y=0;y<H;y++){wr[y]=Array(W).fill(1);wd[y]=Array(W).fill(1);v[y]=Array(W).fill(0)}
+const st=[[0,0]];v[0][0]=1;
+while(st.length){const[c,r]=st[st.length-1];const n=[[1,0],[-1,0],[0,1],[0,-1]].map(d=>[c+d[0],r+d[1],d]).filter(a=>a[0]>=0&&a[1]>=0&&a[0]<W&&a[1]<H&&!v[a[1]][a[0]]);
+if(!n.length){st.pop();continue}const a=n[rnd()*n.length|0],d=a[2];
+if(d[0]==1)wr[r][c]=0;else if(d[0]==-1)wr[r][a[0]]=0;else if(d[1]==1)wd[r][c]=0;else wd[a[1]][c]=0;v[a[1]][a[0]]=1;st.push([a[0],a[1]])}
+for(let i=0;i<W*H*.25;i++){wr[rnd()*H|0][rnd()*(W-1)|0]=0;wd[rnd()*(H-1)|0][rnd()*W|0]=0}
+R=[[-T/2,-T/2,W*S+T,T],[-T/2,H*S-T/2,W*S+T,T],[-T/2,-T/2,T,H*S+T],[W*S-T/2,-T/2,T,H*S+T]];
+for(let y=0;y<H;y++)for(let x=0;x<W;x++){if(x<W-1&&wr[y][x])R.push([(x+1)*S-T/2,y*S-T/2,T,S+T]);if(y<H-1&&wd[y][x])R.push([x*S-T/2,(y+1)*S-T/2,S+T,T])}}
+function push(o,r){let n=null;for(const q of R){const cx=Math.max(q[0],Math.min(o.x,q[0]+q[2])),cy=Math.max(q[1],Math.min(o.y,q[1]+q[3]));let dx=o.x-cx,dy=o.y-cy,d=dx*dx+dy*dy;if(d<r*r){if(d>1e-4){d=Math.sqrt(d);dx/=d;dy/=d}else{dx=0;dy=-1;d=0}o.x+=dx*(r-d);o.y+=dy*(r-d);n=[dx,dy]}}return n}
+const hp=(x,y)=>R.some(q=>x>q[0]&&x<q[0]+q[2]&&y>q[1]&&y<q[1]+q[3]);
+const wrap=d=>Math.atan2(Math.sin(d),Math.cos(d));
+function newRound(){rd++;maze(seedv=Math.random()*1e9|0);bl=[];mines=[];pk=[];lz=[];endT=0;pkT=3;const cells=[];for(let y=0;y<H;y++)for(let x=0;x<W;x++)cells.push([x,y]);cells.sort(()=>Math.random()-.5);
+tanks.forEach((t,i)=>{t.x=(cells[i][0]+.5)*S;t.y=(cells[i][1]+.5)*S;t.a=Math.random()*6.28;t.alive=true;t.hp=2;t.lk=false;t.wp=0;t.am=0;t.sh=1;t.cd=.3;t.in={dx:0,dy:0,f:0}})}
+function hit(t){if(t.sh>0)return;if(--t.hp<=0)t.alive=false;else t.sh=1}
+function nb(i){return bl.filter(b=>b.o==i&&b.ty==0&&b.l==6).length}
+function canFire(t,i){return t.wp?true:nb(i)<3}
+function laser(t,i){let x=t.x,y=t.y,dx=Math.cos(t.a),dy=Math.sin(t.a),pts=[x|0,y|0],bn=0;
+for(let k=0;k<330&&bn<4;k++){let nx=x+dx*3;if(hp(nx,y)){dx=-dx;bn++;pts.push(x|0,y|0)}else x=nx;let ny=y+dy*3;if(hp(x,ny)){dy=-dy;bn++;pts.push(x|0,y|0)}else y=ny;
+tanks.forEach((u,j)=>{if(u.alive&&(j!=i||k>20)&&Math.hypot(u.x-x,u.y-y)<11)hit(u)})}
+pts.push(x|0,y|0);lz.push({p:pts,t:.25})}
+function fire(t,i){const w=WP[t.wp];t.cd=w[2];const c=Math.cos(t.a),s=Math.sin(t.a),x=t.x+c*8,y=t.y+s*8;
+const b=(a,sp,ty,l)=>bl.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,o:i,ty,l,age:0});
+switch(t.wp){case 0:b(t.a,130,0,6);break;case 1:for(let k=-1;k<2;k++)b(t.a+k*.22,130,0,5);break;
+case 2:for(let k=0;k<8;k++)b(t.a+(Math.random()-.5)*.6,160+Math.random()*40,1,.8);break;
+case 3:b(t.a,90,2,6);break;case 4:mines.push({x:t.x,y:t.y,o:i,age:0});break;
+case 5:b(t.a,100,3,1);break;case 6:laser(t,i);break;case 7:b(t.a+(Math.random()-.5)*.12,180,0,3.5);break;case 8:t.sh=5}
+if(t.wp&&--t.am<=0)t.wp=0}
+function bot(t){t.bt=(t.bt||0)-.0167;if(t.bt<=0){t.bt=.4+Math.random()*.5;let n=null,dm=1e9;tanks.forEach(u=>{if(u!=t&&u.alive){const d=Math.hypot(u.x-t.x,u.y-t.y);if(d<dm){dm=d;n=u}}});
+const stuck=Math.hypot(t.x-(t.lx||0),t.y-(t.ly||0))<8;t.lx=t.x;t.ly=t.y;t.aim=n?Math.atan2(n.y-t.y,n.x-t.x):null;
+let a=t.aim==null?0:t.aim;if(stuck||Math.random()<.3)a=Math.random()*6.28;t.in.dx=Math.cos(a);t.in.dy=Math.sin(a)}
+t.in.f=t.aim!=null&&Math.abs(wrap(t.aim-t.a))<.3&&Math.random()<.05?1:0}
+function step(dt){
+for(let i=0;i<tanks.length;i++){const t=tanks[i];t.cd-=dt;t.sh-=dt;if(!t.alive)continue;if(t.bot)bot(t);
+const dx=t.in.dx,dy=t.in.dy,m=Math.hypot(dx,dy);
+if(m>.25){const d=wrap(Math.atan2(dy,dx)-t.a);t.a+=Math.max(-6*dt,Math.min(6*dt,d));if(Math.abs(d)<1.3){const sp=Math.min(1,m)*75*dt;t.x+=Math.cos(t.a)*sp;t.y+=Math.sin(t.a)*sp}}
+push(t,12);if(t.in.f&&t.cd<=0&&canFire(t,i))fire(t,i);
+for(let k=pk.length-1;k>=0;k--)if(Math.hypot(pk[k][0]-t.x,pk[k][1]-t.y)<16){t.wp=pk[k][2];t.am=WP[t.wp][1];pk.splice(k,1)}}
+for(let j=bl.length-1;j>=0;j--){const b=bl[j];b.age+=dt;
+if(b.ty==2){let n=null,dm=1e9;tanks.forEach((t,i)=>{if(t.alive&&i!=b.o){const d=Math.hypot(t.x-b.x,t.y-b.y);if(d<dm){dm=d;n=t}}});
+if(n){const sp=Math.hypot(b.vx,b.vy);let a=Math.atan2(b.vy,b.vx);a+=Math.max(-1.8*dt,Math.min(1.8*dt,wrap(Math.atan2(n.y-b.y,n.x-b.x)-a)));b.vx=Math.cos(a)*sp;b.vy=Math.sin(a)*sp}}
+b.x+=b.vx*dt;b.y+=b.vy*dt;const nv=push(b,3);if(nv){const d=b.vx*nv[0]+b.vy*nv[1];b.vx-=2*d*nv[0];b.vy-=2*d*nv[1]}
+let dead=b.age>b.l;
+if(b.ty==3&&b.age>1){for(let k=0;k<10;k++){const a=k*.628;bl.push({x:b.x,y:b.y,vx:Math.cos(a)*120,vy:Math.sin(a)*120,o:b.o,ty:0,l:1.5,age:.3})}dead=true}
+tanks.forEach((t,i)=>{if(t.alive&&(b.age>.25||i!=b.o)&&Math.hypot(t.x-b.x,t.y-b.y)<11){hit(t);dead=true}});
+if(dead)bl.splice(j,1)}
+for(let j=mines.length-1;j>=0;j--){const m=mines[j];m.age+=dt;let boom=false;
+if(m.age>1)tanks.forEach(t=>{if(t.alive&&Math.hypot(t.x-m.x,t.y-m.y)<16)boom=true});
+if(boom){tanks.forEach(t=>{if(t.alive&&Math.hypot(t.x-m.x,t.y-m.y)<34)hit(t)})}
+if(boom||m.age>40)mines.splice(j,1)}
+lz=lz.filter(l=>(l.t-=dt)>0);
+if((pkT-=dt)<=0&&pk.length<4){pkT=4;pk.push([(Math.random()*W|0)*S+S/2,(Math.random()*H|0)*S+S/2,1+Math.random()*(WP.length-1)|0])}
+const al=tanks.filter(t=>t.alive);if(!endT&&al.length<=1){endT=2.2;if(al[0])al[0].sc++}
+if(endT&&(endT-=dt)<=0)newRound()}
+const snap=()=>({s:seedv,rd,T:tanks.map((t,i)=>[Math.round(t.x),Math.round(t.y),+t.a.toFixed(2),t.alive?1:0,t.wp,t.wp?t.am:3-nb(i),t.sh>0?1:0,t.sc,t.hp]),B:bl.map(b=>[Math.round(b.x),Math.round(b.y),b.ty]),M:mines.map(m=>[Math.round(m.x),Math.round(m.y),m.age>1?1:0]),P:pk,L:lz.map(l=>l.p),e:endT>0?1:0});
+// ---- render
+const dk=matchMedia('(prefers-color-scheme:dark)').matches;let SC=1,OX=0,OY=0,dpr=1;
+function resize(){dpr=devicePixelRatio||1;cv.width=innerWidth*dpr;cv.height=innerHeight*dpr;SC=Math.min(cv.width/(W*S+24),cv.height/(H*S+70));OX=(cv.width-W*S*SC)/2;OY=(cv.height-H*S*SC)/2+10*SC}
+addEventListener('resize',resize);
+function render(s){if(!s)return;if(s.s!==curS)maze(s.s);ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,cv.width,cv.height);ctx.setTransform(SC,0,0,SC,OX,OY);
+ctx.fillStyle=dk?'#1e2128':'#fffdf6';ctx.fillRect(0,0,W*S,H*S);ctx.fillStyle=dk?'#8b93a5':'#3b3f4a';R.forEach(q=>ctx.fillRect(q[0],q[1],q[2],q[3]));
+ctx.font='16px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+s.P.forEach(p=>{ctx.fillStyle='#fff8';ctx.beginPath();ctx.arc(p[0],p[1],12,0,7);ctx.fill();ctx.strokeStyle='#e67e22';ctx.lineWidth=2;ctx.stroke();ctx.fillStyle='#000';ctx.fillText(WP[p[2]][3],p[0],p[1]+1)});
+s.M.forEach(m=>{ctx.fillStyle=m[2]?'#c0392b':'#888';ctx.beginPath();ctx.arc(m[0],m[1],5,0,7);ctx.fill()});
+ctx.lineWidth=3;ctx.strokeStyle='#e91e63';s.L.forEach(p=>{ctx.beginPath();ctx.moveTo(p[0],p[1]);for(let i=2;i<p.length;i+=2)ctx.lineTo(p[i],p[i+1]);ctx.stroke()});
+s.B.forEach(b=>{ctx.fillStyle=b[2]==2?'#e67e22':b[2]==3?'#8e44ad':dk?'#eee':'#111';ctx.beginPath();ctx.arc(b[0],b[1],b[2]==3?5:b[2]==1?2:3,0,7);ctx.fill()});
+s.T.forEach((t,i)=>{ctx.save();ctx.translate(t[0],t[1]);ctx.rotate(t[2]);ctx.globalAlpha=t[3]?1:.25;ctx.fillStyle=COL[i];ctx.fillRect(-9,-7,18,14);ctx.fillStyle='#222';ctx.fillRect(0,-2,14,4);ctx.restore();
+if(t[3]&&t[6]){ctx.strokeStyle='#00bcd4';ctx.lineWidth=2;ctx.beginPath();ctx.arc(t[0],t[1],14,0,7);ctx.stroke()}});
+ctx.setTransform(SC,0,0,SC,OX,OY);ctx.fillStyle=dk?'#eee':'#222';ctx.font='bold 16px sans-serif';
+s.T.forEach((t,i)=>{ctx.fillStyle=COL[i];ctx.fillText('● '+t[7]+' '+'♥'.repeat(Math.max(0,t[8]))+(i==me?' (вы)':''),W*S*(i+.5)/s.T.length,-14)});
+const m=s.T[me];if(m){ctx.fillStyle=dk?'#eee':'#222';ctx.fillText(WP[m[4]][0]+' ×'+m[5]+(m[3]?'':'  — вы выбыли'),W*S/2,H*S+16)}
+if(s.e){ctx.font='bold 22px sans-serif';ctx.fillText('Раунд окончен',W*S/2,H*S/2)}
+ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=.35;ctx.fillStyle='#888';ctx.beginPath();ctx.arc(cv.width-90*dpr,cv.height-90*dpr,50*dpr,0,7);ctx.fill();
+if(joy.id!=null){ctx.beginPath();ctx.arc(joy.ox*dpr,joy.oy*dpr,50*dpr,0,7);ctx.fill();ctx.fillStyle='#2a6df4';ctx.beginPath();ctx.arc((joy.ox+joy.dx*50)*dpr,(joy.oy+joy.dy*50)*dpr,22*dpr,0,7);ctx.fill()}ctx.globalAlpha=1}
+// ---- touch
+const joy={id:null,ox:0,oy:0,dx:0,dy:0},ft=new Set();
+cv.addEventListener('touchstart',e=>{e.preventDefault();for(const t of e.changedTouches){if(t.clientX<innerWidth/2){if(joy.id==null){joy.id=t.identifier;joy.ox=t.clientX;joy.oy=t.clientY;joy.dx=joy.dy=0}}else ft.add(t.identifier)}},{passive:false});
+cv.addEventListener('touchmove',e=>{e.preventDefault();for(const t of e.changedTouches)if(t.identifier==joy.id){let x=(t.clientX-joy.ox)/50,y=(t.clientY-joy.oy)/50;const m=Math.hypot(x,y);if(m>1){x/=m;y/=m}joy.dx=x;joy.dy=y}},{passive:false});
+const te=e=>{for(const t of e.changedTouches){if(t.identifier==joy.id){joy.id=null;joy.dx=joy.dy=0}ft.delete(t.identifier)}};
+cv.addEventListener('touchend',te);cv.addEventListener('touchcancel',te);
+// ---- game start / loop
+function show(id){['menu','host','join'].forEach(x=>$(x).hidden=x!=id)}
+function enter(){['menu','host','join'].forEach(x=>$(x).hidden=true);document.body.style.overflow='hidden';cv.hidden=false;$('back').hidden=false;playing=true;resize();try{document.documentElement.requestFullscreen().catch(()=>{})}catch(e){}if(!on){on=true;loop()}}
+let last=0,acc=0,fr=0,playing=false,ci=null,bt=null;
+function loop(t=0){requestAnimationFrame(loop);const dt=Math.min(.05,(t-last)/1000||0);last=t;if(!playing)return;
+if(isHost){tanks[0].in={dx:joy.dx,dy:joy.dy,f:ft.size?1:0};acc+=dt;while(acc>=1/60){step(1/60);acc-=1/60}
+g=snap();if(++fr%3==0){const j=JSON.stringify(g);if(eps.length&&N)N.send({data:j}).catch(()=>{})}}
+render(g)}
+function startHost(nb){isHost=true;me=0;tanks=[];const n=nb.length;for(let i=0;i<n;i++)tanks.push({sc:0,bot:nb[i],in:{dx:0,dy:0,f:0}});rd=0;newRound();enter()}
+$('bB').onclick=()=>startHost([0,1,1,1]);
+function toMenu(){playing=false;clearInterval(ci);if(N)N.stopAll().catch(()=>{});eps=[];role='';lob={};isHost=false;tanks=[];g=null;bl=[];cv.hidden=true;$('back').hidden=true;document.body.style.overflow='auto';$('js').textContent='';$('hs').textContent='';try{if(document.fullscreenElement)document.exitFullscreen()}catch(e){}show('menu')}
+document.querySelectorAll('.bk').forEach(b=>b.onclick=toMenu);
+$('back').onclick=()=>{const b=$('back');if(b.dataset.s){clearTimeout(bt);delete b.dataset.s;b.textContent='✕ Меню';toMenu()}else{b.dataset.s=1;b.textContent='Точно выйти?';bt=setTimeout(()=>{delete b.dataset.s;b.textContent='✕ Меню'},2500)}};
+// ---- lobby (Nearby Connections, нативный модуль)
+const N=window.Capacitor&&Capacitor.registerPlugin?Capacitor.registerPlugin('Nearby'):null;
+let eps=[],lob={},role='';
+const bad=()=>{$('hs').textContent=$('js').textContent='Лобби работают только в установленном приложении. Пока можно играть с ботами.'};
+const lst=()=>{$('hcnt').textContent='Игроков подключено: '+(eps.length+1)+' из 4'};
+function draw(){const ids=Object.keys(lob);$('ll').innerHTML=ids.length?'':'<p class="s">Лобби пока не найдено. Попросите друга создать лобби и нажмите «Обновить».</p>';
+ids.forEach(id=>{const l=lob[id],el=document.createElement('div');el.className='card';el.innerHTML='<b></b>'+(l.w?'<input type="text" placeholder="Пароль" maxlength="12">':'')+'<button>Войти</button>';
+el.querySelector('b').textContent=(l.w?'🔒 ':'')+l.n;
+el.querySelector('button').onclick=()=>{$('js').textContent='Подключаемся…';N.join({id,password:l.w?el.querySelector('input').value:''}).catch(e=>{$('js').textContent='Ошибка: '+(e.message||e)})};$('ll').appendChild(el)})}
+async function scan(){lob={};draw();role='c';$('js').textContent='Ищем лобби…';try{await N.stopDiscovery()}catch(e){}try{await N.startDiscovery();$('js').textContent=''}catch(e){$('js').textContent='Ошибка поиска: '+(e.message||e)}}
+if(N){
+N.addListener('connected',e=>{if(role=='h'){if(eps.length<3&&!eps.includes(e.id)){eps.push(e.id);lst()}}else{$('js').textContent='✅ Подключено, ждём старта от хозяина…';N.stopDiscovery().catch(()=>{})}});
+N.addListener('disconnected',e=>{const i=eps.indexOf(e.id);if(role=='h'){if(i>=0){if(playing&&tanks[i+1])tanks[i+1].bot=1;else{eps.splice(i,1);lst()}}}else if(role=='c'){$('js').textContent='Связь потеряна';if(playing)toMenu()}});
+N.addListener('failed',()=>{$('js').textContent='Не удалось подключиться: неверный пароль или лобби занято'});
+N.addListener('found',e=>{let i={};try{i=JSON.parse(e.info)}catch(x){}lob[e.id]={n:i.n||'Лобби',w:i.w};draw()});
+N.addListener('lost',e=>{delete lob[e.id];draw()});
+N.addListener('message',e=>{let m;try{m=JSON.parse(e.data)}catch(x){return}
+if(role=='h'){const t=tanks[eps.indexOf(e.id)+1];if(t&&m.d)t.in={dx:m.d[0],dy:m.d[1],f:m.f}}
+else if(m.hi!=null){me=m.hi;enter();clearInterval(ci);ci=setInterval(()=>N.send({data:JSON.stringify({d:[+joy.dx.toFixed(2),+joy.dy.toFixed(2)],f:ft.size?1:0})}).catch(()=>{}),50)}
+else g=m})}
+$('rf').onclick=()=>N?scan():bad();
+$('bJ').onclick=()=>{show('join');N?scan():bad()};
+$('bH').onclick=()=>{show('host');$('hf').hidden=false;$('hl').hidden=true;if(!N)bad()};
+$('hc').onclick=async()=>{if(!N)return bad();const name=$('hn').value.trim()||'Лобби',pw=$('hpw').value;eps=[];role='h';
+try{await N.startHost({name,password:pw});$('hf').hidden=true;$('hl').hidden=false;$('hname').textContent=name+(pw?' 🔒':'');lst();$('hs').textContent='Друзья увидят ваше лобби в списке.'}catch(e){$('hs').textContent='Не удалось создать лобби: '+(e.message||e)}};
+$('go').onclick=()=>{const nb=[0];eps.forEach(()=>nb.push(0));while($('bots').checked&&nb.length<4||nb.length<2)nb.push(1);N.stopAdvertising().catch(()=>{});startHost(nb);eps.forEach((id,i)=>N.send({id,data:JSON.stringify({hi:i+1})}))};
+</script></body></html>
